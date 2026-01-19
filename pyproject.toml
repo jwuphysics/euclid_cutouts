@@ -1,0 +1,26 @@
+[project]
+name = "euclid-cutouts"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "John F. Wu", email = "jwuphysics@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "aiohttp>=3.13.3",
+    "astropy>=7.2.0",
+    "astroquery>=0.4.11",
+    "fsspec>=2026.1.0",
+    "h5py>=3.15.1",
+    "numpy>=2.4.1",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.2",
+]
