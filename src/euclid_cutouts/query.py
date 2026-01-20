@@ -91,9 +91,11 @@ class ImageQueryManager:
         radius: u.Quantity = 10 * u.arcsec
     ) -> Dict[int, Table]:
         """
-        Query SIA for multiple coordinates efficiently.
+        Query SIA for multiple coordinates.
         
-        Groups coordinates by grid cell and queries each cell only once.
+        Each source is queried individually to ensure correct tile assignment,
+        but results are cached by rounded coordinate to avoid duplicate queries
+        for sources at identical positions.
         
         Parameters
         ----------
@@ -107,26 +109,32 @@ class ImageQueryManager:
         Dict[int, Table]
             Mapping of source index -> SIA results table
         """
-        # Group sources by grid cell
-        grid_to_sources: Dict[Tuple[int, int], List[int]] = defaultdict(list)
-        for i, coord in enumerate(coords_list):
-            key = self._grid_key(coord.ra.deg, coord.dec.deg)
-            grid_to_sources[key].append(i)
-        
-        logger.info(f"Batch query: {len(coords_list)} sources in {len(grid_to_sources)} grid cells")
-        
-        # Query each grid cell once
+        # Cache by rounded coordinates (0.01 deg ~ 36 arcsec) to avoid
+        # duplicate queries for sources at effectively the same position
+        coord_cache: Dict[Tuple[float, float], Table] = {}
         results: Dict[int, Table] = {}
-        for grid_key, source_indices in grid_to_sources.items():
-            # Use first source in cell as query center
-            first_idx = source_indices[0]
-            coord = coords_list[first_idx]
+        
+        unique_positions = 0
+        for i, coord in enumerate(coords_list):
+            # Round to ~36 arcsec for caching identical positions
+            cache_key = (round(coord.ra.deg, 2), round(coord.dec.deg, 2))
             
-            tile_table = self.query_tiles(coord, radius)
-            
-            # Assign same results to all sources in this grid cell
-            for idx in source_indices:
-                results[idx] = tile_table
+            if cache_key in coord_cache:
+                results[i] = coord_cache[cache_key]
+            else:
+                unique_positions += 1
+                try:
+                    self._query_count += 1
+                    table = Irsa.query_sia(pos=(coord, radius), collection=self.collection)
+                    if len(table) > 0:
+                        table = table[table['dataproduct_subtype'] == 'science']
+                    coord_cache[cache_key] = table
+                    results[i] = table
+                except Exception as e:
+                    logger.error(f"SIA query failed for source {i} at {coord}: {e}")
+                    results[i] = Table()
+        
+        logger.info(f"Batch query: {len(coords_list)} sources, {unique_positions} unique positions queried")
         
         return results
 
