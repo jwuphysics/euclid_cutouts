@@ -288,3 +288,171 @@ class ManifestLogger:
     def __exit__(self, exc_type, exc_val, exc_tb):
         self.close()
         return False
+
+
+def reorder_hdf5(
+    hdf5_path: str,
+    source_ids_ordered: List[str],
+    output_path: Optional[str] = None,
+    chunk_size: int = 10000
+) -> str:
+    """
+    Reorder HDF5 datasets to match a specified source ID ordering.
+    
+    After tile-based processing, cutouts appear in the HDF5 file grouped by
+    tile rather than in catalog order. This function rewrites the datasets
+    so rows appear in the same order as the input catalog.
+    
+    Parameters
+    ----------
+    hdf5_path : str
+        Path to the HDF5 file to reorder
+    source_ids_ordered : List[str]
+        Source IDs in the desired output order
+    output_path : str, optional
+        Path for the reordered file. If None, overwrites the input file
+        by writing to a temp file and renaming.
+    chunk_size : int
+        Number of rows to process at a time (controls memory usage)
+        
+    Returns
+    -------
+    str
+        Path to the reordered HDF5 file
+    """
+    import tempfile
+    import shutil
+    
+    if output_path is None:
+        # Write to temp file, then replace original
+        fd, tmp_path = tempfile.mkstemp(suffix='.h5', dir=os.path.dirname(hdf5_path))
+        os.close(fd)
+        output_path = tmp_path
+        replace_original = True
+    else:
+        replace_original = False
+    
+    with h5py.File(hdf5_path, 'r') as src:
+        # Build mapping from source_id -> current row index
+        existing_ids = src['source_id'][:].astype(str)
+        id_to_idx = {sid: i for i, sid in enumerate(existing_ids)}
+        
+        # Compute permutation: new position -> old position
+        # Only include IDs that exist in the file
+        perm = []
+        missing = []
+        for sid in source_ids_ordered:
+            if sid in id_to_idx:
+                perm.append(id_to_idx[sid])
+            else:
+                missing.append(sid)
+        
+        if missing:
+            logger.warning(f"Reorder: {len(missing)} source IDs not found in HDF5, skipping them")
+        
+        if len(perm) == 0:
+            raise ValueError("No matching source IDs found in HDF5 file")
+        
+        perm = np.array(perm, dtype=np.int64)
+        n_out = len(perm)
+        
+        with h5py.File(output_path, 'w') as dst:
+            # Copy attributes
+            for key, val in src.attrs.items():
+                dst.attrs[key] = val
+            
+            # Get dataset names and shapes
+            datasets = ['images', 'ra', 'dec', 'source_id', 'tile_id']
+            
+            # Create output datasets with correct shapes
+            for name in datasets:
+                if name not in src:
+                    continue
+                    
+                src_ds = src[name]
+                shape = (n_out,) + src_ds.shape[1:]
+                
+                # Preserve compression settings for images
+                if name == 'images':
+                    dst.create_dataset(
+                        name,
+                        shape=shape,
+                        dtype=src_ds.dtype,
+                        chunks=src_ds.chunks,
+                        compression=src_ds.compression,
+                        compression_opts=src_ds.compression_opts,
+                        shuffle=True
+                    )
+                else:
+                    chunks = src_ds.chunks if src_ds.chunks else None
+                    dst.create_dataset(name, shape=shape, dtype=src_ds.dtype, chunks=chunks)
+            
+            # Copy data in chunks, reordered
+            for start in range(0, n_out, chunk_size):
+                end = min(start + chunk_size, n_out)
+                chunk_perm = perm[start:end]
+                
+                # Sort indices for efficient read (HDF5 requires sorted indices)
+                sort_order = np.argsort(chunk_perm)
+                sorted_indices = chunk_perm[sort_order]
+                unsort_order = np.argsort(sort_order)
+                
+                for name in datasets:
+                    if name not in src:
+                        continue
+                    # Read in sorted order, then unsort to match desired output order
+                    data = src[name][sorted_indices.tolist()]
+                    dst[name][start:end] = data[unsort_order]
+                
+                logger.debug(f"Reordered rows {start}-{end} of {n_out}")
+    
+    if replace_original:
+        shutil.move(output_path, hdf5_path)
+        logger.info(f"Reordered {hdf5_path} in place ({n_out} rows)")
+        return hdf5_path
+    else:
+        logger.info(f"Wrote reordered HDF5 to {output_path} ({n_out} rows)")
+        return output_path
+
+
+def reorder_hdf5_from_catalog(
+    hdf5_path: str,
+    catalog_path: str,
+    id_column: str = "id",
+    output_path: Optional[str] = None
+) -> str:
+    """
+    Reorder HDF5 datasets to match the row order of an input catalog.
+    
+    Convenience wrapper around reorder_hdf5 that reads source IDs from
+    a FITS or CSV catalog file.
+    
+    Parameters
+    ----------
+    hdf5_path : str
+        Path to the HDF5 file to reorder
+    catalog_path : str
+        Path to the input catalog (FITS or CSV)
+    id_column : str
+        Column name containing source IDs (default: "id")
+    output_path : str, optional
+        Path for the reordered file. If None, overwrites in place.
+        
+    Returns
+    -------
+    str
+        Path to the reordered HDF5 file
+    """
+    from .catalog import load_catalog
+    
+    catalog = load_catalog(catalog_path)
+    
+    # Extract IDs in catalog order
+    if id_column in catalog.colnames:
+        source_ids = [str(row[id_column]) for row in catalog]
+    else:
+        # Fall back to row index if no ID column
+        source_ids = [str(i) for i in range(len(catalog))]
+        logger.warning(f"No '{id_column}' column found, using row indices as IDs")
+    
+    return reorder_hdf5(hdf5_path, source_ids, output_path=output_path)
