@@ -227,7 +227,8 @@ class ManifestLogger:
         dec: float, 
         band: str, 
         status: str, 
-        tile_id: Optional[str] = None, 
+        tile_id: Optional[str] = None,
+        size_pix: Optional[int] = None,
         error_msg: str = ""
     ):
         """
@@ -242,6 +243,7 @@ class ManifestLogger:
             'band': band,
             'status': status,
             'tile_id': tile_id or '',
+            'size_pix': size_pix if size_pix is not None else '',
             'error_msg': error_msg
         }
         
@@ -259,7 +261,7 @@ class ManifestLogger:
         if not self._buffer:
             return
         
-        fieldnames = ['source_id', 'ra', 'dec', 'band', 'status', 'tile_id', 'error_msg']
+        fieldnames = ['source_id', 'ra', 'dec', 'band', 'status', 'tile_id', 'size_pix', 'error_msg']
         mode = 'a' if self._initialized else 'w'
         
         with open(self.path, mode, newline='') as f:

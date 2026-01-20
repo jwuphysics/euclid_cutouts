@@ -80,10 +80,11 @@ def process_tile_batch(
         # Log partial coverage for all sources
         for _, source, _ in tile_sources:
             source_id = source.get('id', f"{source['ra']}_{source['dec']}")
+            size_pix = config.get_pixel_size(sub_bands[0] if sub_bands else target_name)
             manifest.log(
                 source_id, source['ra'], source['dec'], target_name,
                 f"partial_coverage_missing_{'_'.join(missing_bands)}",
-                tile_id=tile_id
+                tile_id=tile_id, size_pix=size_pix
             )
             results.append((source_id, target_name, "partial_coverage"))
         return results
@@ -122,10 +123,11 @@ def process_tile_batch(
         if any(c is None for c in all_cutouts):
             # Find which band(s) failed
             failed_bands = [b for b in sub_bands if band_cutouts[b].get(idx) is None]
+            size_pix = config.get_pixel_size(sub_bands[0] if sub_bands else target_name)
             manifest.log(
                 source_id, ra, dec, target_name, 
                 f"failed_extraction_{'_'.join(failed_bands)}",
-                tile_id=tile_id
+                tile_id=tile_id, size_pix=size_pix
             )
             results.append((source_id, target_name, "failed_extraction"))
             continue
@@ -137,8 +139,9 @@ def process_tile_batch(
             final_image = all_cutouts[0]  # Shape (H, W)
         
         # Write to HDF5 (buffered)
+        size_pix = config.get_pixel_size(sub_bands[0] if sub_bands else target_name)
         writers[target_name].append(final_image, ra, dec, source_id, tile_id)
-        manifest.log(source_id, ra, dec, target_name, "success", tile_id=tile_id)
+        manifest.log(source_id, ra, dec, target_name, "success", tile_id=tile_id, size_pix=size_pix)
         results.append((source_id, target_name, "success"))
     
     return results
@@ -172,14 +175,16 @@ def process_source(source, target_name, config, query_manager, writers, manifest
 
     tile_table = query_manager.query_tiles(coords)
     if len(tile_table) == 0:
-        manifest.log(source_id, ra, dec, target_name, "no_coverage")
+        size_pix = config.get_pixel_size(ref_band)
+        manifest.log(source_id, ra, dec, target_name, "no_coverage", size_pix=size_pix)
         return (source_id, target_name, "no_coverage")
 
     urls_and_ids = query_manager.get_urls_for_bands(tile_table, sub_bands)
     
     missing_bands = [b for b in sub_bands if b not in urls_and_ids]
     if missing_bands:
-        manifest.log(source_id, ra, dec, target_name, "partial_coverage_missing_" + "_".join(missing_bands))
+        size_pix = config.get_pixel_size(ref_band)
+        manifest.log(source_id, ra, dec, target_name, "partial_coverage_missing_" + "_".join(missing_bands), size_pix=size_pix)
         return (source_id, target_name, "partial_coverage")
 
     images = []
@@ -196,7 +201,7 @@ def process_source(source, target_name, config, query_manager, writers, manifest
         img = extract_cutout(url, coords, size_pix, b)
         
         if img is None:
-            manifest.log(source_id, ra, dec, target_name, f"failed_extraction_{b}", tile_id=tid)
+            manifest.log(source_id, ra, dec, target_name, f"failed_extraction_{b}", tile_id=tid, size_pix=size_pix)
             return (source_id, target_name, f"failed_extraction_{b}")
             
         images.append(img)
@@ -207,9 +212,10 @@ def process_source(source, target_name, config, query_manager, writers, manifest
         final_image = images[0]
         
     primary_tile_id = tile_ids_found[0]
+    size_pix = config.get_pixel_size(ref_band)
 
     writers[target_name].append(final_image, ra, dec, source_id, primary_tile_id)
-    manifest.log(source_id, ra, dec, target_name, "success", tile_id=primary_tile_id)
+    manifest.log(source_id, ra, dec, target_name, "success", tile_id=primary_tile_id, size_pix=size_pix)
     
     return (source_id, target_name, "success")
 
