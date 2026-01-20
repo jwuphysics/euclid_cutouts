@@ -44,9 +44,27 @@ A legacy-mode flag is available to revert to per-source processing for debugging
 
 ## Data Format
 
-Output images are stored in HDF5 files separated by target. The file `cutouts_VIS.h5` contains single-channel images with shape `(N, H, W)`. The file `cutouts_NISP.h5` contains 3-channel stacked images (Y, J, H) with shape `(N, 3, H, W)`.
+Output images are stored in HDF5 files separated by target. 
+- `cutouts_VIS.h5`: Contains single-channel images with shape `(N, H, W)`.
+- `cutouts_NISP.h5`: Contains 3-channel stacked images (Y, J, H) with shape `(N, 3, H, W)`.
 
-Each file contains datasets for the image pixels as well as associated metadata including coordinates, catalog IDs, and Euclid tile identifiers. The datasets use chunked storage with gzip compression to reduce file size and support efficient appends. This format is optimized for direct ingestion into machine learning frameworks. A CSV manifest file is generated in the output directory to document the status of every attempted extraction.
+Each file contains datasets for the image pixels as well as associated metadata including coordinates, catalog IDs, and Euclid tile identifiers. The datasets use chunked storage with gzip compression to reduce file size and support efficient appends. This format is optimized for direct ingestion into machine learning frameworks.
+
+## Manifest
+
+A CSV manifest file is generated in the output directory to document every attempted extraction. Each row contains the source ID, coordinates, band, extraction status, tile ID, pixel size, and any error message. The `size_pix` column records the actual cutout dimensions, which is useful when sizes are specified in angular units since the resulting pixel dimensions vary by band (VIS at 0.1 arcsec/pixel vs NISP at 0.3 arcsec/pixel).
+
+## Reordering Cutouts
+
+Tile-based processing writes cutouts in the order tiles are completed, not the original catalog order.To match the input catalog order, use the reorder utility after downloading:
+
+```python
+from euclid_cutouts.io import reorder_hdf5_from_catalog
+
+reorder_hdf5_from_catalog("cutouts/cutouts_VIS.h5", "sources.csv")
+```
+
+This rewrites the file in place so row indices correspond to catalog row indices. For large files, the operation is performed in chunks to limit memory usage.
 
 ## Performance
 
