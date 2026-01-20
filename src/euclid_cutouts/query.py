@@ -33,9 +33,9 @@ class ImageQueryManager:
             logger.error(f"SIA query failed for {coords}: {e}")
             return Table()
 
-    def get_urls_for_bands(self, tile_table: Table, requested_bands: List[str]) -> Dict[str, str]:
-        """Extract URLs for specific bands from the SIA results table."""
-        urls = {}
+    def get_urls_for_bands(self, tile_table: Table, requested_bands: List[str]) -> Dict[str, Tuple[str, str]]:
+        """Extract URLs and ObsIDs for specific bands from the SIA results table."""
+        results = {}
         for row in tile_table:
             instrument = str(row['instrument_name']).upper()
             bandpass = str(row['energy_bandpassname']).upper()
@@ -47,6 +47,6 @@ class ImageQueryManager:
                 band_id = f"{instrument}_{bandpass}"
             
             if band_id in requested_bands:
-                urls[band_id] = row['access_url']
+                results[band_id] = (row['access_url'], row['obs_id'])
         
-        return urls
+        return results
